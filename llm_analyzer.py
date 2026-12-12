@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -277,23 +278,33 @@ def analyze_drug_with_gemini(
         response = None
         last_exc: Optional[Exception] = None
         for idx, cand_model in enumerate(candidate_models):
-            try:
-                response = client.models.generate_content(
-                    model=cand_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.35,
-                    ),
-                )
+            # 對單一模型若遇 503 暫時忙碌，先短暫等待並重試 1 次；仍忙碌就自動換下一個備援模型
+            for retry_idx in range(2):
+                try:
+                    response = client.models.generate_content(
+                        model=cand_model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=0.35,
+                        ),
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    err_low = str(exc).lower()
+                    is_busy = any(k in err_low for k in ("503", "unavailable", "high demand", "overloaded", "429", "resource_exhausted"))
+                    is_not_found = any(k in err_low for k in ("404", "not_found", "no longer available"))
+
+                    if is_busy and retry_idx == 0:
+                        time.sleep(1.2)
+                        continue
+                    if (is_busy or is_not_found) and idx + 1 < len(candidate_models):
+                        break  # 換下一個備援模型試試
+                    raise
+
+            if response is not None:
                 break
-            except Exception as exc:
-                last_exc = exc
-                err_low = str(exc).lower()
-                # 若遇到 404 模型已下架或不存在，自動切換到下一個新版模型重試
-                if ("404" in err_low or "not_found" in err_low or "no longer available" in err_low) and idx + 1 < len(candidate_models):
-                    continue
-                raise
 
         if response is None and last_exc is not None:
             raise last_exc
@@ -301,6 +312,13 @@ def analyze_drug_with_gemini(
     except Exception as exc:
         letter_analysis, mnemonic, sar_notes = _build_fallback_analysis(drug, substructures)
         scaffold = _resolve_class_scaffold(fallback_class_query)
+        err_low = str(exc).lower()
+        if any(k in err_low for k in ("503", "unavailable", "high demand", "overloaded")):
+            friendly_warn = "⏳ Google AI 伺服器目前瞬間塞車（暫時忙碌），已先顯示正確結構圖與拆解零件；請過幾秒後再點一次「🔄 重新用 AI 產生」即可！"
+        elif any(k in err_low for k in ("429", "resource_exhausted", "quota")):
+            friendly_warn = "⏳ 目前 AI 免費呼叫次數達短時間上限，已先顯示正確結構圖與拆解零件；請稍等一分鐘後再點「🔄 重新用 AI 產生」。"
+        else:
+            friendly_warn = f"AI 暫時無法回應（已先顯示官方結構圖與字典拆解）：{exc}"
         return LLMAnalysisResult(
             substructures=substructures,
             drug_class=fallback_drug_class,
@@ -315,7 +333,7 @@ def analyze_drug_with_gemini(
             sar_notes=sar_notes,
             few_shot_used=few_shot_names,
             used_llm=False,
-            warning=f"呼叫 Gemini API 失敗（已降級顯示 PubChem + 字典結果）：{exc}",
+            warning=friendly_warn,
         )
 
     parsed = _extract_json_object(raw_text)
