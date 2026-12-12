@@ -190,7 +190,7 @@ def analyze_drug_with_gemini(
     呼叫 Google Gemini API 產生文字解析與口訣，並對 LLM 額外提出的子結構做
     「IUPAC 字串 + PubChem CID」雙重驗證以防幻覺。
     """
-    resolved_key = (api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    resolved_key = ((api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()).strip('"').strip("'")
     substructures = [SubstructureItem.from_dict(s.to_dict()) for s in dict_substructures]
     few_shot_names = [str(ex.get("drug_name", "")) for ex in few_shot_examples if ex.get("drug_name")]
 
@@ -268,7 +268,7 @@ def analyze_drug_with_gemini(
     prompt = _build_prompt(drug, substructures, few_shot_examples)
 
     try:
-        # 優先走標準 Google AI Studio 通道（支援新版 AQ. 與舊版 AIza 金鑰）
+        # 優先走標準 Google AI Studio 免費端點（generativelanguage.googleapis.com）
         client = genai.Client(api_key=resolved_key)
         try:
             response = client.models.generate_content(
@@ -280,17 +280,24 @@ def analyze_drug_with_gemini(
                 ),
             )
         except Exception as primary_exc:
-            # 若為 Vertex AI Express 專用 AQ. 金鑰，自動改用 vertexai=True 重試
-            if resolved_key.startswith("AQ."):
-                vertex_client = genai.Client(vertexai=True, api_key=resolved_key)
-                response = vertex_client.models.generate_content(
-                    model=(model_name or DEFAULT_GEMINI_MODEL).strip(),
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.35,
-                    ),
-                )
+            # 僅當 AI Studio 回報金鑰無效且為 AQ. 格式時，才嘗試 Vertex AI Express 備援；
+            # 若備援也失敗，務必顯示原本 AI Studio 的真實錯誤訊息（避免被誤導去開付費 API）
+            err_lower = str(primary_exc).lower()
+            if resolved_key.startswith("AQ.") and ("api key not valid" in err_lower or "api_key_invalid" in err_lower or "401" in err_lower):
+                try:
+                    vertex_client = genai.Client(vertexai=True, api_key=resolved_key)
+                    response = vertex_client.models.generate_content(
+                        model=(model_name or DEFAULT_GEMINI_MODEL).strip(),
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=0.35,
+                        ),
+                    )
+                except Exception as vertex_exc:
+                    raise RuntimeError(
+                        f"AI Studio 免費端點錯誤：{primary_exc} ｜（備援 Vertex AI 亦失敗：{vertex_exc}）"
+                    ) from primary_exc
             else:
                 raise primary_exc
         raw_text = response.text or ""
