@@ -325,6 +325,57 @@ body {
     line-height: 1.5 !important;
 }
 
+/* 筆記附圖區：明亮簡約卡片 */
+.note-img-section-title {
+    font-size: 1rem !important;
+    font-weight: 700 !important;
+    color: #0f172a !important;
+    margin: 14px 0 8px 0 !important;
+}
+.note-img-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+    margin-top: 8px;
+}
+.note-img-card {
+    background: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 12px !important;
+    padding: 12px !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+}
+.note-img-card img {
+    width: 100%;
+    max-height: 280px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #f1f5f9;
+}
+.note-img-caption {
+    font-size: 0.86rem !important;
+    color: #1e293b !important;
+    line-height: 1.45 !important;
+    word-break: break-word !important;
+}
+.note-img-caption b {
+    color: #0f172a !important;
+}
+.note-img-empty {
+    background: #f8fafc !important;
+    border: 1px dashed #cbd5e1 !important;
+    border-radius: 10px !important;
+    padding: 16px !important;
+    text-align: center !important;
+    font-size: 0.88rem !important;
+    color: #64748b !important;
+    margin-top: 6px !important;
+}
+
 /* 狀態提示條：柔和淺底 + 深色清晰字體 */
 .status-pill {
     padding: 11px 15px !important;
@@ -605,6 +656,43 @@ def _substructure_choices(substructures: List[Dict[str, Any]]) -> List[str]:
     return choices
 
 
+def _note_image_choices(note_images: List[Dict[str, Any]]) -> List[str]:
+    choices = []
+    for idx, item in enumerate(note_images or [], start=1):
+        cap = str(item.get("caption") or "").strip()
+        label = cap[:24] if cap else f"未命名附圖 {idx}"
+        choices.append(f"{idx}. {label}")
+    return choices
+
+
+def render_note_images_html(note_images: List[Dict[str, Any]], empty_hint: bool = False) -> str:
+    valid_items = [
+        item
+        for item in (note_images or [])
+        if isinstance(item, dict) and str(item.get("data_uri") or "").startswith("data:image/")
+    ]
+    if not valid_items:
+        if empty_hint:
+            return '<div class="note-img-empty">目前還沒有附加筆記圖片。可以在下方上傳課本截圖、老師 PPT 或手繪筆記（可放多張，會自動壓縮保存）。</div>'
+        return ""
+
+    cards: List[str] = []
+    for idx, item in enumerate(valid_items, start=1):
+        uri = html.escape(str(item["data_uri"]))
+        cap = html.escape(str(item.get("caption") or "").strip() or f"筆記附圖 {idx}")
+        cards.append(
+            f"""
+            <div class="note-img-card">
+                <img src="{uri}" alt="{cap}" />
+                <div class="note-img-caption"><b>圖 {idx}：</b>{cap}</div>
+            </div>
+            """
+        )
+
+    header = '<div class="note-img-section-title">🖼️ 筆記附圖</div>' if not empty_hint else ""
+    return f'{header}<div class="note-img-grid">{"".join(cards)}</div>'
+
+
 def _render_preview_markdown(
     drug_class: str,
     class_text: str,
@@ -688,10 +776,16 @@ def _pack_record_outputs(record: Optional[Dict[str, Any]], status_markup: str):
             "",
             "",
             "",
+            render_note_images_html([], empty_hint=False),
+            render_note_images_html([], empty_hint=True),
+            gr.update(choices=[], value=None),
+            None,
         )
 
     subs = record.get("substructures") or []
     choices = _substructure_choices(subs)
+    note_images = record.get("note_images") or []
+    note_img_choices = _note_image_choices(note_images)
     drug_class = str(record.get("drug_class") or "")
     class_text = str(record.get("class_common_structure_text") or "")
     class_query = str(record.get("class_common_structure_query") or "")
@@ -717,6 +811,10 @@ def _pack_record_outputs(record: Optional[Dict[str, Any]], status_markup: str):
         mnemonic,
         sar_notes,
         correction_notes,
+        render_note_images_html(note_images, empty_hint=False),
+        render_note_images_html(note_images, empty_hint=True),
+        gr.update(choices=note_img_choices, value=note_img_choices[0] if note_img_choices else None),
+        None,
     )
 
 
@@ -808,6 +906,7 @@ def run_analyze(
         "letter_analysis": llm_res.letter_analysis,
         "mnemonic": llm_res.mnemonic,
         "sar_notes": llm_res.sar_notes,
+        "note_images": [],
         "is_user_corrected": False,
         "correction_notes": "",
     }
@@ -1139,6 +1238,109 @@ def handle_remove_substructure(current_record: Optional[Dict[str, Any]], selecte
     )
 
 
+def handle_add_note_image(
+    current_record: Optional[Dict[str, Any]],
+    uploaded_img_path: Optional[str],
+    caption: str,
+):
+    if not current_record:
+        return (
+            current_record,
+            render_status_html("請先查詢一個藥物，再把圖片加入筆記。", "warn"),
+            render_note_images_html([], empty_hint=False),
+            render_note_images_html([], empty_hint=True),
+            gr.update(choices=[], value=None),
+            None,
+            caption,
+        )
+
+    existing_imgs = list(current_record.get("note_images") or [])
+    if not uploaded_img_path or not os.path.exists(uploaded_img_path):
+        return (
+            current_record,
+            render_status_html("請先選擇或拖曳一張圖片到上傳框中。", "warn"),
+            render_note_images_html(existing_imgs, empty_hint=False),
+            render_note_images_html(existing_imgs, empty_hint=True),
+            gr.update(),
+            uploaded_img_path,
+            caption,
+        )
+
+    try:
+        # 筆記附圖使用 640px 保留投影片或手寫字跡清晰度，同時壓縮在幾十 KB 內
+        data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path, max_side=640, quality=78)
+    except Exception as exc:
+        return (
+            current_record,
+            render_status_html(f"圖片讀取失敗，請換一張常見圖片格式（PNG/JPG）：{html.escape(str(exc))}", "err"),
+            render_note_images_html(existing_imgs, empty_hint=False),
+            render_note_images_html(existing_imgs, empty_hint=True),
+            gr.update(),
+            uploaded_img_path,
+            caption,
+        )
+
+    updated = dict(current_record)
+    existing_imgs.append({"caption": (caption or "").strip(), "data_uri": data_uri})
+    updated["note_images"] = existing_imgs
+    choices = _note_image_choices(existing_imgs)
+
+    return (
+        updated,
+        render_status_html(
+            f"🖼️ <b>已加入第 {len(existing_imgs)} 張筆記附圖</b>（已自動最佳化為 {size_kb} KB）！改完記得按最下方的「💾 儲存我的筆記」永久保存。",
+            "memory",
+        ),
+        render_note_images_html(existing_imgs, empty_hint=False),
+        render_note_images_html(existing_imgs, empty_hint=True),
+        gr.update(choices=choices, value=choices[-1]),
+        None,
+        "",
+    )
+
+
+def handle_remove_note_image(
+    current_record: Optional[Dict[str, Any]],
+    selected_choice: Optional[str],
+):
+    if not current_record or not selected_choice:
+        imgs = list((current_record or {}).get("note_images") or [])
+        return (
+            current_record,
+            render_status_html("請先選擇要移除的筆記附圖。", "warn"),
+            render_note_images_html(imgs, empty_hint=False),
+            render_note_images_html(imgs, empty_hint=True),
+            gr.update(),
+        )
+
+    updated = dict(current_record)
+    imgs = list(updated.get("note_images") or [])
+    try:
+        idx = int(selected_choice.split(".", 1)[0]) - 1
+    except Exception:
+        idx = -1
+
+    if 0 <= idx < len(imgs):
+        imgs.pop(idx)
+        updated["note_images"] = imgs
+        choices = _note_image_choices(imgs)
+        return (
+            updated,
+            render_status_html("已移除這張筆記附圖。記得按「💾 儲存我的筆記」才會永久生效。", "live"),
+            render_note_images_html(imgs, empty_hint=False),
+            render_note_images_html(imgs, empty_hint=True),
+            gr.update(choices=choices, value=choices[0] if choices else None),
+        )
+
+    return (
+        current_record,
+        render_status_html("找不到這張筆記附圖。", "warn"),
+        render_note_images_html(imgs, empty_hint=False),
+        render_note_images_html(imgs, empty_hint=True),
+        gr.update(),
+    )
+
+
 def handle_save_correction(
     user_store: Any,
     current_record: Optional[Dict[str, Any]],
@@ -1227,14 +1429,14 @@ def handle_load_from_memory(user_store: Any, selected_drug: Optional[str]):
         return (gr.update(), gr.update()) + (
             gr.update(),
             render_status_html("請先選擇一筆藥物筆記。", "warn"),
-        ) + (gr.update(),) * 14
+        ) + (gr.update(),) * 18
 
     rec = browser_store.get_drug(user_store, selected_drug)
     if not rec:
         return (gr.update(), gr.update()) + (
             gr.update(),
             render_status_html(f"筆記本找不到「{html.escape(selected_drug)}」。", "err"),
-        ) + (gr.update(),) * 14
+        ) + (gr.update(),) * 18
 
     rec = ensure_local_images_exist(rec)
     status_msg = f"📒 已打開您的個人筆記：「<b>{html.escape(rec['drug_name'])}</b>」（最後更新：{rec.get('updated_at')}）。"
@@ -1482,6 +1684,7 @@ def build_app() -> gr.Blocks:
                 with gr.Tabs():
                     with gr.TabItem("📖 閱讀模式"):
                         preview_md = gr.Markdown("（查詢藥物後，這裡會顯示完整口訣與整理）")
+                        note_images_preview_html = gr.HTML(value="")
 
                     with gr.TabItem("✏️ 編輯筆記（改完記得按下方儲存）"):
                         mnemonic_box = gr.Textbox(
@@ -1504,6 +1707,27 @@ def build_app() -> gr.Blocks:
                             lines=2,
                             placeholder="例如：『以後查利尿劑，幫我多標出作用在腎小管的哪一段』",
                         )
+
+                        gr.Markdown("#### 🖼️ 筆記附圖（可放課本截圖、PPT 或手繪筆記，可放多張）")
+                        note_images_edit_html = gr.HTML(value=render_note_images_html([], empty_hint=True))
+                        with gr.Row():
+                            note_img_upload = gr.Image(
+                                label="選擇或拖曳要放進筆記的圖片",
+                                type="filepath",
+                                height=180,
+                                scale=2,
+                            )
+                            with gr.Column(scale=2):
+                                note_img_caption = gr.Textbox(
+                                    label="圖片說明（選填，例如：SAR 重點、老師上課板書）",
+                                    placeholder="寫一句說明方便之後複習...",
+                                )
+                                add_note_img_btn = gr.Button("➕ 加入這張圖片到筆記", variant="primary")
+                                remove_note_img_dropdown = gr.Dropdown(
+                                    label="選擇要移除的筆記附圖",
+                                    choices=[],
+                                )
+                                remove_note_img_btn = gr.Button("🗑️ 移除這張圖片", variant="secondary")
 
                 with gr.Row():
                     save_btn = gr.Button("💾 儲存我的筆記", variant="primary")
@@ -1605,6 +1829,10 @@ def build_app() -> gr.Blocks:
             mnemonic_box,
             sar_notes_box,
             correction_notes_box,
+            note_images_preview_html,
+            note_images_edit_html,
+            remove_note_img_dropdown,
+            note_img_upload,
         ]
 
         analyze_btn.click(
@@ -1684,6 +1912,32 @@ def build_app() -> gr.Blocks:
                 drug_info_html,
                 substructures_html,
                 remove_sub_dropdown,
+            ],
+        )
+
+        # 筆記附圖增刪
+        add_note_img_btn.click(
+            fn=handle_add_note_image,
+            inputs=[current_record_state, note_img_upload, note_img_caption],
+            outputs=[
+                current_record_state,
+                status_html,
+                note_images_preview_html,
+                note_images_edit_html,
+                remove_note_img_dropdown,
+                note_img_upload,
+                note_img_caption,
+            ],
+        )
+        remove_note_img_btn.click(
+            fn=handle_remove_note_image,
+            inputs=[current_record_state, remove_note_img_dropdown],
+            outputs=[
+                current_record_state,
+                status_html,
+                note_images_preview_html,
+                note_images_edit_html,
+                remove_note_img_dropdown,
             ],
         )
 

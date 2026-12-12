@@ -104,6 +104,7 @@ class MemoryDB:
                     letter_analysis TEXT DEFAULT '',
                     mnemonic TEXT DEFAULT '',
                     sar_notes TEXT DEFAULT '',
+                    note_images_json TEXT DEFAULT '[]',
                     is_user_corrected INTEGER DEFAULT 0,
                     correction_notes TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
@@ -123,6 +124,7 @@ class MemoryDB:
                 "class_common_structure_url": "TEXT DEFAULT ''",
                 "class_common_structure_image_path": "TEXT DEFAULT ''",
                 "class_common_structure_source": "TEXT DEFAULT 'none'",
+                "note_images_json": "TEXT DEFAULT '[]'",
             }
             for col_name, col_def in migrations.items():
                 if col_name not in existing_cols:
@@ -137,6 +139,10 @@ class MemoryDB:
             d["substructures"] = json.loads(d.get("substructures_json") or "[]")
         except json.JSONDecodeError:
             d["substructures"] = []
+        try:
+            d["note_images"] = json.loads(d.get("note_images_json") or "[]")
+        except json.JSONDecodeError:
+            d["note_images"] = []
         d["is_user_corrected"] = bool(d.get("is_user_corrected", 0))
         return d
 
@@ -180,6 +186,8 @@ class MemoryDB:
         now = _now_str()
         substructures = record.get("substructures") or []
         substructures_json = json.dumps(substructures, ensure_ascii=False)
+        note_images = record.get("note_images") or []
+        note_images_json = json.dumps(note_images, ensure_ascii=False)
 
         with self._connect() as conn:
             existing = conn.execute(
@@ -210,6 +218,7 @@ class MemoryDB:
                         letter_analysis = ?,
                         mnemonic = ?,
                         sar_notes = ?,
+                        note_images_json = ?,
                         is_user_corrected = ?,
                         correction_notes = ?,
                         updated_at = ?
@@ -235,6 +244,7 @@ class MemoryDB:
                         str(record.get("letter_analysis") or ""),
                         str(record.get("mnemonic") or ""),
                         str(record.get("sar_notes") or ""),
+                        note_images_json,
                         1 if is_user_corrected else 0,
                         str(record.get("correction_notes") or ""),
                         now,
@@ -251,9 +261,9 @@ class MemoryDB:
                         class_common_structure_query, class_common_structure_cid,
                         class_common_structure_url, class_common_structure_image_path,
                         class_common_structure_source, letter_analysis, mnemonic, sar_notes,
-                        is_user_corrected, correction_notes, created_at, updated_at
+                        note_images_json, is_user_corrected, correction_notes, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         drug_key,
@@ -276,6 +286,7 @@ class MemoryDB:
                         str(record.get("letter_analysis") or ""),
                         str(record.get("mnemonic") or ""),
                         str(record.get("sar_notes") or ""),
+                        note_images_json,
                         1 if is_user_corrected else 0,
                         str(record.get("correction_notes") or ""),
                         now,
@@ -395,6 +406,7 @@ class MemoryDB:
                     "letter_analysis": r["letter_analysis"],
                     "mnemonic": r["mnemonic"],
                     "sar_notes": r["sar_notes"],
+                    "note_images": r.get("note_images", []),
                     "is_user_corrected": r["is_user_corrected"],
                     "correction_notes": r["correction_notes"],
                     "created_at": r["created_at"],

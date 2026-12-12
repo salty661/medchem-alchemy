@@ -103,6 +103,20 @@ def _sanitize_record_for_browser(record: Dict[str, Any], is_user_corrected: bool
     if cls_source != "user_upload":
         cls_img_data = ""
 
+    clean_note_images: List[Dict[str, str]] = []
+    for img_item in record.get("note_images") or []:
+        if not isinstance(img_item, dict):
+            continue
+        uri = str(img_item.get("data_uri") or "").strip()
+        if not uri.startswith("data:image/"):
+            continue
+        clean_note_images.append(
+            {
+                "caption": str(img_item.get("caption") or "").strip(),
+                "data_uri": uri,
+            }
+        )
+
     return {
         "drug_key": drug_key,
         "drug_name": drug_name,
@@ -123,6 +137,7 @@ def _sanitize_record_for_browser(record: Dict[str, Any], is_user_corrected: bool
         "letter_analysis": str(record.get("letter_analysis") or ""),
         "mnemonic": str(record.get("mnemonic") or ""),
         "sar_notes": str(record.get("sar_notes") or ""),
+        "note_images": clean_note_images,
         "is_user_corrected": bool(is_user_corrected),
         "correction_notes": str(record.get("correction_notes") or ""),
         "created_at": str(record.get("created_at") or now),
