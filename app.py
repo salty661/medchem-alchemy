@@ -1581,8 +1581,8 @@ def build_app() -> gr.Blocks:
                     )
                     model_select = gr.Dropdown(
                         label="AI 模型",
-                        choices=["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-                        value=DEFAULT_GEMINI_MODEL if DEFAULT_GEMINI_MODEL in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash") else "gemini-2.5-flash",
+                        choices=["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"],
+                        value=DEFAULT_GEMINI_MODEL if DEFAULT_GEMINI_MODEL in ("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash") else "gemini-3.5-flash-lite",
                         scale=1,
                     )
 

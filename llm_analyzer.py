@@ -28,7 +28,8 @@ from pubchem_client import (
     verify_fragment_in_iupac,
 )
 
-DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
 
 
 @dataclass
@@ -270,37 +271,33 @@ def analyze_drug_with_gemini(
     try:
         # 優先走標準 Google AI Studio 免費端點（generativelanguage.googleapis.com）
         client = genai.Client(api_key=resolved_key)
-        try:
-            response = client.models.generate_content(
-                model=(model_name or DEFAULT_GEMINI_MODEL).strip(),
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.35,
-                ),
-            )
-        except Exception as primary_exc:
-            # 僅當 AI Studio 回報金鑰無效且為 AQ. 格式時，才嘗試 Vertex AI Express 備援；
-            # 若備援也失敗，務必顯示原本 AI Studio 的真實錯誤訊息（避免被誤導去開付費 API）
-            err_lower = str(primary_exc).lower()
-            if resolved_key.startswith("AQ.") and ("api key not valid" in err_lower or "api_key_invalid" in err_lower or "401" in err_lower):
-                try:
-                    vertex_client = genai.Client(vertexai=True, api_key=resolved_key)
-                    response = vertex_client.models.generate_content(
-                        model=(model_name or DEFAULT_GEMINI_MODEL).strip(),
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0.35,
-                        ),
-                    )
-                except Exception as vertex_exc:
-                    raise RuntimeError(
-                        f"AI Studio 免費端點錯誤：{primary_exc} ｜（備援 Vertex AI 亦失敗：{vertex_exc}）"
-                    ) from primary_exc
-            else:
-                raise primary_exc
-        raw_text = response.text or ""
+        target_model = (model_name or DEFAULT_GEMINI_MODEL).strip()
+        candidate_models: List[str] = [target_model] + [m for m in FALLBACK_GEMINI_MODELS if m != target_model]
+
+        response = None
+        last_exc: Optional[Exception] = None
+        for idx, cand_model in enumerate(candidate_models):
+            try:
+                response = client.models.generate_content(
+                    model=cand_model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.35,
+                    ),
+                )
+                break
+            except Exception as exc:
+                last_exc = exc
+                err_low = str(exc).lower()
+                # 若遇到 404 模型已下架或不存在，自動切換到下一個新版模型重試
+                if ("404" in err_low or "not_found" in err_low or "no longer available" in err_low) and idx + 1 < len(candidate_models):
+                    continue
+                raise
+
+        if response is None and last_exc is not None:
+            raise last_exc
+        raw_text = (response.text if response else "") or ""
     except Exception as exc:
         letter_analysis, mnemonic, sar_notes = _build_fallback_analysis(drug, substructures)
         scaffold = _resolve_class_scaffold(fallback_class_query)
