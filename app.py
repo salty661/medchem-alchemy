@@ -56,7 +56,7 @@ QUICK_EXAMPLES = [
     "Warfarin",
 ]
 
-# 強制鎖定明亮簡約淺色模式，避免瀏覽器深色模式把文字變成白色導致看不見
+# 強制鎖定明亮簡約淺色模式 + 全螢幕點擊圖片放大燈箱（Lightbox）
 FORCE_LIGHT_HEAD = """
 <script>
 (function() {
@@ -73,6 +73,74 @@ FORCE_LIGHT_HEAD = """
     if (document.body) {
       obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
+  });
+
+  // 點擊圖片全螢幕放大檢視（支援再次點擊切換 150% 局部放大）
+  function ensureLightbox() {
+    let lb = document.getElementById('medchem-lightbox');
+    if (lb) return lb;
+    lb = document.createElement('div');
+    lb.id = 'medchem-lightbox';
+    lb.style.cssText = 'display:none;position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.86);backdrop-filter:blur(3px);align-items:center;justify-content:center;flex-direction:column;padding:20px;box-sizing:border-box;overflow:auto;';
+    lb.innerHTML = `
+      <div style="position:fixed;top:16px;right:20px;display:flex;gap:10px;z-index:1000001;">
+        <button id="medchem-lb-zoom" type="button" style="background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:8px;padding:7px 14px;font-size:14px;font-weight:700;cursor:pointer;">🔍 放大 150%</button>
+        <button id="medchem-lb-close" type="button" style="background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:8px;padding:7px 14px;font-size:14px;font-weight:700;cursor:pointer;">✕ 關閉</button>
+      </div>
+      <img id="medchem-lb-img" src="" alt="" style="max-width:94vw;max-height:86vh;object-fit:contain;background:#ffffff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,0.45);cursor:zoom-in;transition:transform 0.15s ease;" />
+      <div id="medchem-lb-cap" style="margin-top:12px;color:#f8fafc;font-size:15px;font-weight:600;text-align:center;max-width:90vw;"></div>
+    `;
+    document.body.appendChild(lb);
+
+    let zoomed = false;
+    const imgEl = lb.querySelector('#medchem-lb-img');
+    const zoomBtn = lb.querySelector('#medchem-lb-zoom');
+    const closeBtn = lb.querySelector('#medchem-lb-close');
+
+    function setZoom(flag) {
+      zoomed = flag;
+      if (zoomed) {
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.maxHeight = 'none';
+        imgEl.style.width = '145vw';
+        imgEl.style.cursor = 'zoom-out';
+        zoomBtn.textContent = '🔎 符合視窗';
+      } else {
+        imgEl.style.width = 'auto';
+        imgEl.style.maxWidth = '94vw';
+        imgEl.style.maxHeight = '86vh';
+        imgEl.style.cursor = 'zoom-in';
+        zoomBtn.textContent = '🔍 放大 150%';
+      }
+    }
+
+    function closeLb() {
+      lb.style.display = 'none';
+      setZoom(false);
+    }
+
+    zoomBtn.addEventListener('click', (e) => { e.stopPropagation(); setZoom(!zoomed); });
+    imgEl.addEventListener('click', (e) => { e.stopPropagation(); setZoom(!zoomed); });
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); closeLb(); });
+    lb.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && lb.style.display === 'flex') closeLb(); });
+
+    lb._open = function(src, cap) {
+      setZoom(false);
+      imgEl.src = src;
+      lb.querySelector('#medchem-lb-cap').textContent = cap || '';
+      lb.style.display = 'flex';
+      lb.scrollTop = 0;
+      lb.scrollLeft = 0;
+    };
+    return lb;
+  }
+
+  document.addEventListener('click', (e) => {
+    const target = e.target && e.target.closest ? e.target.closest('img.zoomable-img') : null;
+    if (!target) return;
+    const lb = ensureLightbox();
+    lb._open(target.src, target.getAttribute('alt') || '');
   });
 })();
 </script>
@@ -325,45 +393,68 @@ body {
     line-height: 1.5 !important;
 }
 
-/* 筆記附圖區：明亮簡約卡片 */
+/* 筆記附圖區：寬版清晰大圖卡片 + 點擊可全螢幕放大 */
 .note-img-section-title {
-    font-size: 1rem !important;
+    font-size: 1.05rem !important;
     font-weight: 700 !important;
     color: #0f172a !important;
-    margin: 14px 0 8px 0 !important;
+    margin: 16px 0 8px 0 !important;
 }
 .note-img-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 14px;
+    grid-template-columns: 1fr;
+    gap: 18px;
     margin-top: 8px;
+}
+.note-img-grid.compact {
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 14px;
 }
 .note-img-card {
     background: #ffffff !important;
     border: 1px solid #e2e8f0 !important;
     border-radius: 12px !important;
-    padding: 12px !important;
+    padding: 16px !important;
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04) !important;
     display: flex !important;
     flex-direction: column !important;
-    gap: 8px !important;
+    gap: 10px !important;
 }
 .note-img-card img {
     width: 100%;
-    max-height: 280px;
+    max-height: 680px;
     object-fit: contain;
     border-radius: 8px;
-    background: #f8fafc;
+    background: #ffffff;
     border: 1px solid #f1f5f9;
 }
+.note-img-grid.compact .note-img-card img {
+    max-height: 360px;
+}
+.zoomable-img {
+    cursor: zoom-in !important;
+    transition: opacity 0.15s ease;
+}
+.zoomable-img:hover {
+    opacity: 0.94;
+}
 .note-img-caption {
-    font-size: 0.86rem !important;
+    font-size: 0.92rem !important;
     color: #1e293b !important;
-    line-height: 1.45 !important;
+    line-height: 1.5 !important;
     word-break: break-word !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
 }
 .note-img-caption b {
     color: #0f172a !important;
+}
+.zoom-hint {
+    font-size: 0.78rem !important;
+    color: #64748b !important;
 }
 .note-img-empty {
     background: #f8fafc !important;
@@ -490,20 +581,21 @@ def render_class_card_html(record: Optional[Dict[str, Any]]) -> str:
         )
         img_block = f"""
         <div class="class-img-box">
-            <img src="{data_uri}" alt="共通結構圖" />
+            <img class="zoomable-img" src="{data_uri}" alt="共通結構圖：{html.escape(class_query)}" />
             <div class="class-img-caption">
                 <span class="badge badge-dict">官方共通結構圖</span><br/>
                 <b>{html.escape(class_query)}</b><br/>{cid_link}
             </div>
         </div>
         """
-        meta_note = "此圖來自 PubChem 官方資料庫；想換成自己的講義或手繪圖，可點下方「修改藥物類型或上傳圖片」。"
+        meta_note = "此圖來自 PubChem 官方資料庫（點圖可放大）；想換成自己的講義或手繪圖，可點下方「修改藥物類型或上傳圖片」。"
     elif data_uri and class_source == "user_upload":
         img_block = f"""
         <div class="class-img-box">
-            <img src="{data_uri}" alt="自訂上傳共通結構圖" />
+            <img class="zoomable-img" src="{data_uri}" alt="自訂共通結構圖" />
             <div class="class-img-caption">
-                <span class="badge badge-manual">我的自訂圖片</span>
+                <span class="badge badge-manual">我的自訂圖片</span><br/>
+                <span class="zoom-hint">🔍 點圖可放大</span>
             </div>
         </div>
         """
@@ -603,7 +695,7 @@ def render_substructures_html(substructures: List[Dict[str, Any]]) -> str:
 
         data_uri = _img_to_data_uri(str(sub.get("image_path") or ""))
         if data_uri:
-            img_html = f'<img src="{data_uri}" alt="{name}" />'
+            img_html = f'<img class="zoomable-img" src="{data_uri}" alt="{name}（{zh}）" />'
         else:
             img_html = '<span style="color:#94a3b8 !important;font-size:0.84rem;">（無圖片）</span>'
 
@@ -683,14 +775,18 @@ def render_note_images_html(note_images: List[Dict[str, Any]], empty_hint: bool 
         cards.append(
             f"""
             <div class="note-img-card">
-                <img src="{uri}" alt="{cap}" />
-                <div class="note-img-caption"><b>圖 {idx}：</b>{cap}</div>
+                <img class="zoomable-img" src="{uri}" alt="圖 {idx}：{cap}" />
+                <div class="note-img-caption">
+                    <span><b>圖 {idx}：</b>{cap}</span>
+                    <span class="zoom-hint">🔍 點擊圖片可全螢幕放大</span>
+                </div>
             </div>
             """
         )
 
-    header = '<div class="note-img-section-title">🖼️ 筆記附圖</div>' if not empty_hint else ""
-    return f'{header}<div class="note-img-grid">{"".join(cards)}</div>'
+    header = '<div class="note-img-section-title">🖼️ 筆記附圖（點擊圖片可全螢幕放大檢視）</div>' if not empty_hint else ""
+    grid_cls = "note-img-grid compact" if empty_hint else "note-img-grid"
+    return f'{header}<div class="{grid_cls}">{"".join(cards)}</div>'
 
 
 def _render_preview_markdown(
@@ -1038,7 +1134,7 @@ def handle_apply_custom_class_image(
         )
 
     try:
-        data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path)
+        data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path, max_side=900, quality=82)
     except Exception as exc:
         return (
             current_record,
@@ -1267,8 +1363,8 @@ def handle_add_note_image(
         )
 
     try:
-        # 筆記附圖使用 640px 保留投影片或手寫字跡清晰度，同時壓縮在幾十 KB 內
-        data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path, max_side=640, quality=78)
+        # 筆記附圖提高至 1400px（畫質 82%），講義或手寫小字放大後依然清晰
+        data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path, max_side=1400, quality=82)
     except Exception as exc:
         return (
             current_record,
