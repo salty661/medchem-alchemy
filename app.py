@@ -680,7 +680,16 @@ def render_substructures_html(substructures: List[Dict[str, Any]]) -> str:
         note = html.escape(str(sub.get("note") or ""))
         verified = bool(sub.get("verified", True))
 
-        if not verified:
+        custom_uri = str(sub.get("custom_image_data") or "").strip()
+        has_custom_img = custom_uri.startswith("data:image/")
+
+        if has_custom_img:
+            badge_cls = "badge-manual"
+            badge_txt = "手動自訂圖片"
+        elif "手動文字" in source:
+            badge_cls = "badge-manual"
+            badge_txt = "手動加入（純文字）"
+        elif not verified:
             badge_cls = "badge-warn"
             badge_txt = "查無官方圖"
         elif "手動" in source:
@@ -693,11 +702,11 @@ def render_substructures_html(substructures: List[Dict[str, Any]]) -> str:
             badge_cls = "badge-dict"
             badge_txt = "官方結構確認"
 
-        data_uri = _img_to_data_uri(str(sub.get("image_path") or ""))
+        data_uri = custom_uri if has_custom_img else _img_to_data_uri(str(sub.get("image_path") or ""))
         if data_uri:
             img_html = f'<img class="zoomable-img" src="{data_uri}" alt="{name}（{zh}）" />'
         else:
-            img_html = '<span style="color:#94a3b8 !important;font-size:0.84rem;">（無圖片）</span>'
+            img_html = '<span style="color:#94a3b8 !important;font-size:0.84rem;">（純文字項目，無附圖）</span>'
 
         frag_html = f'<span class="badge badge-frag">名稱片段：{frag}</span>' if frag else ""
         cid_html = (
@@ -1196,6 +1205,8 @@ def handle_add_substructure(
     new_sub_name: str,
     new_sub_zh: str,
     new_sub_link: str,
+    uploaded_img_path: Optional[str],
+    allow_text_only: bool,
 ):
     if not current_record:
         return (
@@ -1207,20 +1218,95 @@ def handle_add_substructure(
             new_sub_name,
             new_sub_zh,
             new_sub_link,
+            None,
         )
 
     sub_q = (new_sub_name or "").strip()
-    if not sub_q:
+    zh_clean = (new_sub_zh or "").strip()
+    link_clean = (new_sub_link or "").strip()
+
+    if not sub_q and not zh_clean:
         subs = current_record.get("substructures") or []
         return (
             current_record,
-            render_status_html("請輸入要加入的英文結構名稱（例如 pyridine、piperazine、sulfonamide）。", "warn"),
+            render_status_html("請輸入要加入的結構名稱（英文或中文皆可；沒上傳圖片時請填英文名以查詢官方圖）。", "warn"),
             render_drug_info_html(current_record),
             render_substructures_html(subs),
             gr.update(),
             new_sub_name,
             new_sub_zh,
             new_sub_link,
+            uploaded_img_path,
+        )
+
+    # 情況一：使用者自己上傳了圖片 → 不受 PubChem 限制，直接壓縮加入！
+    if uploaded_img_path and os.path.exists(uploaded_img_path):
+        try:
+            data_uri, size_kb = browser_store.compress_image_to_data_uri(uploaded_img_path, max_side=600, quality=80)
+        except Exception as exc:
+            subs = current_record.get("substructures") or []
+            return (
+                current_record,
+                render_status_html(f"圖片讀取失敗，請換一張常見圖片格式（PNG/JPG）：{html.escape(str(exc))}", "err"),
+                render_drug_info_html(current_record),
+                render_substructures_html(subs),
+                gr.update(),
+                new_sub_name,
+                new_sub_zh,
+                new_sub_link,
+                uploaded_img_path,
+            )
+
+        display_en = sub_q or zh_clean
+        matched_frag = sub_q if (sub_q and sub_q.lower() in str(current_record.get("iupac_name") or "").lower()) else ""
+        custom_sub = {
+            "name": display_en,
+            "zh_name": zh_clean if sub_q else "",
+            "category": "自訂小結構",
+            "cid": None,
+            "matched_fragment": matched_frag,
+            "source": "使用者手動自訂圖",
+            "verified": True,
+            "image_path": "",
+            "custom_image_data": data_uri,
+            "pubchem_url": "",
+            "note": "",
+            "letter_link": link_clean,
+        }
+        updated = dict(current_record)
+        subs = list(updated.get("substructures") or [])
+        subs.append(custom_sub)
+        updated["substructures"] = subs
+        choices = _substructure_choices(subs)
+
+        return (
+            updated,
+            render_status_html(
+                f"🖼️ 已用您自己上傳的圖片加入「<b>{html.escape(display_en)}</b>」（已壓縮為 {size_kb} KB）！記得按最下方的「💾 儲存我的筆記」永久保存。",
+                "memory",
+            ),
+            render_drug_info_html(updated),
+            render_substructures_html(subs),
+            gr.update(choices=choices, value=choices[-1]),
+            "",
+            "",
+            "",
+            None,
+        )
+
+    # 情況二：沒有上傳圖片 → 嘗試向 PubChem 查官方結構圖
+    if not sub_q:
+        subs = current_record.get("substructures") or []
+        return (
+            current_record,
+            render_status_html("沒上傳圖片時，請輸入英文結構名以查詢官方圖；或者直接上傳自己的圖片／勾選純文字加入。", "warn"),
+            render_drug_info_html(current_record),
+            render_substructures_html(subs),
+            gr.update(),
+            new_sub_name,
+            new_sub_zh,
+            new_sub_link,
+            None,
         )
 
     try:
@@ -1228,8 +1314,8 @@ def handle_add_substructure(
             name=sub_q,
             matched_fragment=sub_q if sub_q.lower() in str(current_record.get("iupac_name") or "").lower() else "",
             source="使用者手動新增",
-            zh_name=(new_sub_zh or "").strip(),
-            letter_link=(new_sub_link or "").strip(),
+            zh_name=zh_clean,
+            letter_link=link_clean,
         )
     except Exception as exc:
         subs = current_record.get("substructures") or []
@@ -1242,14 +1328,51 @@ def handle_add_substructure(
             new_sub_name,
             new_sub_zh,
             new_sub_link,
+            None,
         )
 
     if not item.verified:
+        if allow_text_only:
+            updated = dict(current_record)
+            subs = list(updated.get("substructures") or [])
+            subs.append(
+                {
+                    "name": sub_q,
+                    "zh_name": zh_clean,
+                    "category": "自訂小結構",
+                    "cid": None,
+                    "matched_fragment": sub_q if sub_q.lower() in str(current_record.get("iupac_name") or "").lower() else "",
+                    "source": "使用者手動文字",
+                    "verified": True,
+                    "image_path": "",
+                    "custom_image_data": "",
+                    "pubchem_url": "",
+                    "note": "",
+                    "letter_link": link_clean,
+                }
+            )
+            updated["substructures"] = subs
+            choices = _substructure_choices(subs)
+            return (
+                updated,
+                render_status_html(
+                    f"✅ 在 PubChem 查無官方圖，已依您的勾選改以純文字加入「<b>{html.escape(sub_q)}</b>」！記得按「💾 儲存我的筆記」保存。",
+                    "memory",
+                ),
+                render_drug_info_html(updated),
+                render_substructures_html(subs),
+                gr.update(choices=choices, value=choices[-1]),
+                "",
+                "",
+                "",
+                None,
+            )
+
         subs = current_record.get("substructures") or []
         return (
             current_record,
             render_status_html(
-                f"找不到「<b>{html.escape(sub_q)}</b>」的官方結構圖，請確認拼字或改用常見英文結構名（如 pyridine、benzene）。",
+                f"在 PubChem 找不到「<b>{html.escape(sub_q)}</b>」的官方結構圖！您可以<b>直接在下方上傳自己的圖片</b>再按一次加入，或是勾選「查無官方圖時也允許純文字加入」。",
                 "warn",
             ),
             render_drug_info_html(current_record),
@@ -1258,6 +1381,7 @@ def handle_add_substructure(
             new_sub_name,
             new_sub_zh,
             new_sub_link,
+            None,
         )
 
     updated = dict(current_record)
@@ -1272,6 +1396,7 @@ def handle_add_substructure(
             "",
             "",
             "",
+            None,
         )
 
     subs.append(item.to_dict())
@@ -1281,7 +1406,7 @@ def handle_add_substructure(
     return (
         updated,
         render_status_html(
-            f"✅ 已加入「<b>{html.escape(item.name)}</b>」與對應結構圖！記得按最下方的「💾 儲存我的筆記」永久保存。",
+            f"✅ 已加入「<b>{html.escape(item.name)}</b>」與對應官方結構圖！記得按最下方的「💾 儲存我的筆記」永久保存。",
             "memory",
         ),
         render_drug_info_html(updated),
@@ -1290,6 +1415,7 @@ def handle_add_substructure(
         "",
         "",
         "",
+        None,
     )
 
 
@@ -1751,7 +1877,7 @@ def build_app() -> gr.Blocks:
                         with gr.Accordion("➕ 手動新增或移除小結構", open=False):
                             with gr.Row():
                                 add_sub_name = gr.Textbox(
-                                    label="要加入的英文結構名",
+                                    label="結構名稱（英文查官方圖；若自傳圖片中英文皆可）",
                                     placeholder="例如：pyridine、piperazine、sulfonamide",
                                     scale=2,
                                 )
@@ -1766,7 +1892,19 @@ def build_app() -> gr.Blocks:
                                     placeholder="例如：藥名中的字根對應這個環",
                                     scale=3,
                                 )
-                                add_sub_btn = gr.Button("➕ 加入這個結構", variant="secondary", scale=1)
+                            with gr.Row():
+                                add_sub_img = gr.Image(
+                                    label="自己放結構圖片（選填：若 PubChem 找不到，或想放自己的截圖／手繪圖可直接上傳）",
+                                    type="filepath",
+                                    height=155,
+                                    scale=3,
+                                )
+                                with gr.Column(scale=2):
+                                    add_sub_allow_text = gr.Checkbox(
+                                        label="查無官方圖時也允許純文字加入（不放圖）",
+                                        value=False,
+                                    )
+                                    add_sub_btn = gr.Button("➕ 加入這個結構", variant="primary")
 
                             with gr.Row():
                                 remove_sub_dropdown = gr.Dropdown(
@@ -1987,7 +2125,7 @@ def build_app() -> gr.Blocks:
         # 手動增刪子結構
         add_sub_btn.click(
             fn=handle_add_substructure,
-            inputs=[current_record_state, add_sub_name, add_sub_zh, add_sub_link],
+            inputs=[current_record_state, add_sub_name, add_sub_zh, add_sub_link, add_sub_img, add_sub_allow_text],
             outputs=[
                 current_record_state,
                 status_html,
@@ -1997,6 +2135,7 @@ def build_app() -> gr.Blocks:
                 add_sub_name,
                 add_sub_zh,
                 add_sub_link,
+                add_sub_img,
             ],
         )
         remove_sub_btn.click(

@@ -82,6 +82,9 @@ def _sanitize_record_for_browser(record: Dict[str, Any], is_user_corrected: bool
     for s in record.get("substructures") or []:
         if not isinstance(s, dict):
             continue
+        custom_uri = str(s.get("custom_image_data") or "").strip()
+        if not custom_uri.startswith("data:image/"):
+            custom_uri = ""
         clean_subs.append(
             {
                 "name": str(s.get("name") or ""),
@@ -92,6 +95,7 @@ def _sanitize_record_for_browser(record: Dict[str, Any], is_user_corrected: bool
                 "source": str(s.get("source") or ""),
                 "verified": bool(s.get("verified", True)),
                 "pubchem_url": str(s.get("pubchem_url") or ""),
+                "custom_image_data": custom_uri,
                 "note": str(s.get("note") or ""),
                 "letter_link": str(s.get("letter_link") or ""),
             }
